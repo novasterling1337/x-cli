@@ -106,6 +106,34 @@ python scripts/x_read.py highlights <username>           # User's highlights
 python scripts/x_read.py search-user "query" --count 10  # Search users
 ```
 
+**`--count` is a page shave, not pagination.** Every read command slices ONE page
+(`tweets[:count]`), so `--count 60` still returns ~20 rows on a real account. To build a
+larger corpus, drain the `Result`: `res = await client.search_tweet(...)` then loop
+`res = await res.next()`, de-duplicating by `id`. For a user's own last N posts
+INCLUDING replies, use `x_search.py "from:<handle>"` (search returns replies, `user`
+does not) with that loop. A helper script must live in `scripts/` because `x_utils` is
+imported from the script's own directory, not the cwd.
+
+**`mentions` is scoped to the account whose cookies are loaded.** It searches
+`@me -from:me`, so a tag of any OTHER handle is invisible from this session no matter
+what query you pass. Detecting mentions of a second account needs that account's own
+`cookies.json`, and it is the only reliable trigger for a reply bot on a separate handle.
+
+### Articles (`x_article.py`)
+```bash
+python scripts/x_article.py <tweet-url-or-id>             # title + full body
+python scripts/x_article.py <tweet-url-or-id> --json      # id,title,preview,length,text
+```
+An X Article is a long-form post behind `/i/article/<id>`. The tweet itself carries
+only a t.co link to it, and `x_read.py tweet` returns the one-line teaser. The body
+comes back on `TweetDetail` ONLY when the request sends the article field toggles
+(`withArticleRichContentState`, `withArticlePlainText`) alongside their feature flags,
+so a reader that skips them sees an article-less tweet and reports an empty post.
+Two traps: the `/i/article/<id>` page is a JS shell that redirects to login (no HTML
+or reader-service path works), and the article id is a DIFFERENT number from the tweet
+id, so feed the script the status URL and let it use the tweet id. `base.get` on that
+GraphQL URL answers a bare 403 with an empty body — go through `gql_get`.
+
 ### Search (`x_search.py`)
 ```bash
 python scripts/x_search.py "query" --count 10
@@ -123,7 +151,13 @@ Writes are sent by `scripts/x_write_twifork.py` under `.venv-write` (twifork 2.4
 **Quote the text in SINGLE quotes in a shell.** `--dry-run` prints the exact string that
 would be sent — check it. A double-quoted `"...under $10..."` reaches X as `under 0`,
 because the shell expands `$1` and silently eats the digit. That is a publish-time bug with
-no error attached to it.
+no error attached to it. A draft carrying its own apostrophe (`didn't`) cannot be
+single-quoted either, and escaping quoted copy by hand is how a character goes missing: when
+the text contains apostrophes, quote marks, `$` or backticks, skip the shell and call the
+script from `execute_code` with an argv list, so the bytes arrive untouched —
+`subprocess.run(["<skill>/.venv/bin/python", "scripts/x_post.py", "reply", ID, text],
+capture_output=True, text=True)`. The same call makes the `--dry-run` pass and `len(text)`
+one line each.
 ```bash
 python scripts/x_post.py tweet "text"                    # Post tweet
 python scripts/x_post.py tweet "text" --media ID1 ID2    # With media
@@ -152,11 +186,44 @@ When asked for variations of a post, the deliverable is drafts the user can pick
 - **Read the target post first** (`x_read.py tweet`, falling back to `thread`), and draft
   against its actual text. Drafting from the URL's presumed vibe produces copy that
   argues with a post nobody wrote.
+- **A reply target is half the context — walk the chain.** Take the target's `reply_to`
+  parent, `x_read.py replies <parent> --json` for what the counterparty already asked,
+  and your own earlier turns. A thread where you already answered the first question and
+  they came back asking for something concrete (a written note, a number, a list) is a
+  different deliverable than another opinion paragraph; drafting against only the last
+  tweet restates what you already said.
+- **When a draft claims recent work, rebuild the facts from primary records, not memory.**
+  `scripts/recent_work_log.sh 14` dumps the user's own requests from the Hermes state DB,
+  `gh search prs --author <handle> --created ">=<date>"` covers shipped PRs from any cwd
+  (`gh pr list` needs a git repo, and `repository` is not a valid `--json` field — use
+  `url`), `hermes cron list` shows the standing jobs, and a repo's `git log --since`
+  shows commits. Then GENERALIZE: a category plus its rough shape is usable copy; a
+  hostname, client name, CVE id, IP, or internal path is the user's to disclose, not the
+  draft's. "Patching remote boxes over ssh" lands; "patched nuc13 to 8.4.11" does not.
+- **Say when the ask is unpaid content work.** A vendor, agency, or tooling account
+  requesting a "field note", "workload breakdown", or case study is sourcing marketing
+  copy. Present the drafts, then flag it in one line and recommend agreeing to a note
+  rather than an attributed case study unless the user wants the reach. The honest-limits
+  list (what you still would not hand the model) is what makes such a note credible —
+  it is the part a vendor's own post cannot contain, so offer it as the strongest angle.
 - **One angle per variation, and name the angle** in the reply (verify-the-claim,
   contrarian, personal, implication, one-liner). Two drafts making the same point is one
   draft with extra steps.
-- **Count characters with a tool and print the count beside each draft.** 280 applies to
-  the body; a quoted post does not consume it, so quote-tweet copy can use the full 280.
+- **Count characters with a tool and print the count beside each draft.** 280 is a HARD
+  cap on this write path, posts and replies alike, and a Premium subscription does not
+  lift it: the `CreateTweet` mutation refused a 386-char reply from a Premium account
+  with `186` ("needs to be a bit shorter"). Draft to 280 even when the user says the
+  limit does not apply to them, and when they ask for a longer body, say once that the
+  long-form version has to go up in the X UI rather than through this backend. A quoted
+  post's text does not consume the 280, so quote-tweet copy can use all of it.
+- **Adopt the user's framing and their exact terms.** If they describe their setup as one
+  system, do not split it into "two instances" or any other structure they did not name,
+  even where the underlying facts support it — a reframe reads as a correction of their
+  own account of their work. Same for vocabulary: when they swap a term ("credential
+  exposure audit" for "credential hygiene"), that phrase goes into the next draft and
+  every later variant verbatim. When they hand you a table or list of their own work,
+  treat its rows as the content: keep their counts, and pick the row with the most
+  judgment in it as the hook instead of inventing categories.
 - **Never invent facts, numbers, quotes, or personal history** to make a draft land.
   First-person claims the user did not supply are things they must own — flag which
   drafts assert something about them so they can cut or edit it.
@@ -439,6 +506,32 @@ and the scheduler rules that follow from it (park on
 226/344/429/32, one attempt a day on a code with no policy, never spend a per-task
 retry budget on a session gate, retry a silent drop only across ticks):
 `references/x-write-refusals.md`.
+
+## Mention-triggered reply bots
+
+When the ask is "detect that my account tagged a bot account, and reply under that
+comment", the detection question and the reply question have different answers.
+
+- **Detection, free path: poll `mentions`.** It is a working poll primitive, and the only
+  cost of over-polling is X's browser-session limits, not API credits. Measured on a live
+  account: five back-to-back `x_read.py mentions` calls at ~6s spacing returned in 1-2s
+  each with no 429, so a 5-minute cadence (~15 requests per 15 minutes) sits comfortably
+  under the search ceiling. A 1-minute cadence does not.
+- **Keep a watermark, not a seen-set.** Store the highest handled tweet id in a state
+  file and reply keyed to that tweet's id, so the answer lands under the comment rather
+  than as a stray post. Re-read the target after the write — a reply that printed a
+  success line has not been verified.
+- **The account is the fragile part, not the rate limit.** A fresh handle whose entire
+  activity is polling plus replies to one person is exactly what X's automation
+  heuristics are built to find, and a suspension is not something a slower poll fixes.
+  Age the account, give it a profile and independent activity, and keep the reply scope
+  narrow before pointing automation at it. Say this when proposing the design, because
+  the cost comparison makes it look free.
+- **Detection, paid path:** `/2/users/{id}/mentions` is an Owned Read at $0.001 per
+  resource and being tagged by the author is the documented summon, so the reply is the
+  $0.010 tier. Costs and the push alternative: `references/x-api-official-posting.md`.
+- Do not propose scraping a web search for the handle as a third option — search results
+  lag, miss replies, and return the mention without the tweet id the reply needs.
 
 ## Keeping it working
 

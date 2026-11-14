@@ -48,6 +48,24 @@ Check the live table instead of trusting a copied number:
   label in the timeline; cookie-path posts do not. State this tradeoff when proposing
   the switch — it is visible on every post.
 
+## Mention-triggered reply bots
+
+The one shape where the self-serve API is unambiguously the right backend, because the
+summon question answers itself: the author tagging the bot IS the documented summon, so
+the reply is `Post: Create (summoned)` at $0.010 and is not the undocumented self-reply
+case.
+
+- **Detection:** `GET /2/users/{id}/mentions` is an **Owned Read at $0.001 per
+  resource** when `{id}` is the authenticated user and that user owns the app. Reads
+  dedupe per UTC day, so polling every few minutes costs the same as polling once.
+- **Shape of the bill:** a handful of tags a day is cents per month of reads plus $0.010
+  per reply. At that scale the free credits from the first top-up cover roughly a year,
+  which is what makes the "free vs paid detection" question moot — the real constraint is
+  whether the bot account survives automation heuristics long enough to be useful.
+- **Push alternative:** Activity API webhooks bill per event delivered (`post.create` at
+  $0.005), deduped in the same 24-hour window. Worth it only at a poll volume this class
+  of bot never reaches.
+
 ## There is no batched thread write
 
 - The API exposes exactly two write endpoints: `POST /2/tweets` and

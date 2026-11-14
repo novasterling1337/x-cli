@@ -15,7 +15,7 @@ sentence — the sentence is X's prose and twikit's exception class, the code is
 | `344` | "reached your daily limit for sending Tweets and messages" | Real daily cap OR a short rolling limiter tripped by repeated attempts in a few minutes. Do not assume "daily" means it resets at midnight — several refusals inside ten minutes produce it. Measured 2026-10-29: refused `344` at 01:01 UTC with one prior post in 24h, and `x_write_probe.py` answered `385` (gate open) at 02:44 UTC the same night. A `344` that lifts inside two hours was never a daily cap — so a scheduler must re-test it inside the posting window (45-60 min) instead of parking until UTC midnight, and only escalate to the long park on a second `344` in the same UTC day. |
 | `32` | bad/missing auth | Session. Re-auth. |
 | `429` | rate limiter | Back off; resets on its own. |
-| `186` / `187` | too long / duplicate status | Payload. The text is wrong; retrying identical bytes cannot fix it. |
+| `186` / `187` | too long / duplicate status | Payload. The text is wrong; retrying identical bytes cannot fix it. `186` enforces the 280 limit for posts and replies even for a Premium account's long-post entitlement, so the fix is a shorter draft — and because it is a payload refusal rather than a session gate, resending the corrected text right away is fine. Anything genuinely longer belongs in the X UI. |
 | HTTP 200, `tweet_results: {}`, no `errors` | nothing | Silent drop. The write was not accepted and X deliberately gives no reason. Treat as unconfirmed — read the account back before any retry. |
 
 ## Probe the write gate without being able to publish

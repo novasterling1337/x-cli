@@ -14,7 +14,7 @@ edit that skill from the default profile — it belongs to `miles`.
 
 ## Where things live
 
-- Vault: fast-note-sync `Development` (the global task store), reached through the FNS
+- Vault: fast-note-sync `Work` (the global task store), reached through the FNS
   MCP (`mcp__fns__*`), never by reading `~/Documents`. Project note:
   `Projects/X- mariodian/X- mariodian.md`; tasks: `Projects/X- mariodian/_tasks/<slug>.md`.
 - Poster: `~/.hermes/profiles/miles/scripts/x-task-poster.py`, cron every 15 minutes,
