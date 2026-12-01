@@ -51,7 +51,7 @@ module ALSO named `twikit`, so it cannot live in `.venv` without clobbering the 
 ```bash
 cd ~/.hermes/profiles/miles/skills/x-cli
 .venv/bin/python -m venv .venv-write
-.venv-write/bin/pip install "twifork[impersonate]==2.4.0"   # pinned: 2.4.1 is unverified
+.venv-write/bin/pip install "twifork[impersonate]==2.4.1"   # 2.4.1: x-web signer + page-header fix
 cd scripts/txid && npm i jsdom && cd ../..
 .venv-write/bin/python scripts/probe_txid_handshake.py    # -> signer OK
 .venv-write/bin/python scripts/x_write_twifork.py whoami   # -> {"screen_name": ...}

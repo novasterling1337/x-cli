@@ -17,7 +17,7 @@ import { fileURLToPath } from 'node:url';
 import { JSDOM } from 'jsdom';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const COOKIES = process.env.X_COOKIES || '/Users/nova/.hermes/skills/x-cli/cookies.json';
+const COOKIES = process.env.X_COOKIES || path.resolve(HERE, '..', '..', 'cookies.json');
 const CACHE = process.env.X_TXID_PAGE || path.join(HERE, 'page.home.html');
 const TTL = Number(process.env.X_TXID_PAGE_TTL ?? 900); // X rotates keys per session, not per request
 const ENTRY_DIR = process.env.X_TXID_ENTRY || path.join(HERE, 'entry');

@@ -107,3 +107,24 @@ script's argument handling:
 
 That runs every command and reports PASS/FAIL per command. A fix is not done until
 the whole list is green.
+
+## 7. What the write venv's fork does and does not save you from
+
+The write path (`.venv-write`) installs `twifork`, whose module is still named
+`twikit`. Its release notes matter for the read path only, because `x_txid.patch_twikit()`
+replaces `ClientTransaction.init`, `.generate_transaction_id` and `.reset` wholesale
+with the Node signer. Assume the fork's own handshake is never running on a write.
+
+Both 2.4.0 and 2.4.1 verify the same way (whoami, Node signer, dry run). 2.4.1 does
+carry two real drifts you would otherwise hit if you ever stop overriding it:
+
+- `transaction.py` crawls the **x-web Vite app** (`entry-client-*.js` plus lazily
+  imported chunks) instead of `ondemand.s`, and caches indices per entry URL.
+- `page_headers()` strips `authorization`, `x-csrf-token` and every `x-twitter-*`
+  from the home-page fetch. Passing a client's API headers to that fetch gets an
+  empty 401 with live cookies, which used to surface as a bogus "refresh your
+  cookies" `InvalidSession`.
+
+Pin the version in `SKILL.md` and re-run the three checks after any bump. Reads are
+unaffected by this venv: `.venv` stays on `twikit==2.3.3` because `x_compat.py`
+patches its parsers for the modern payload shape.
