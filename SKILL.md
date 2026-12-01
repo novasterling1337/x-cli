@@ -403,7 +403,12 @@ x.com frontend: without it every command dies with
    shared by both interpreters). It REPLACES the scraper that read
    `responsive-web/client-web/*.js`: that client is gone, and the pairs now live
    inside Relay artifacts in ~1200 content-hashed chunks
-   (`references/x-web-query-ids.md`).
+   (`references/x-web-query-ids.md`). Cache by NAME, not just by id: the file is
+   read by commands outside the shim (trends needs `ExploreSidebar`, `x_article`
+   needs `TweetDetail`), and a fresh crawl of the current build no longer mentions
+   some of those names. So it holds two tables — `pairs` from the live build,
+   `carried` for names the build dropped but X still serves. Overwriting `carried`
+   breaks `trends` with no error anywhere near the change.
 3. Live ids are applied per call, not up front. `refresh_query_ids()` only warms
    the registry; it no longer rewrites `Endpoint` constants, because the registry's
    ids belong to a newer client generation that renamed operations (`Viewer` ->
@@ -608,6 +613,9 @@ comment", the detection question and the reply question have different answers.
   `--like <id>` to exercise and verify the write path). Run it after ANY change to
   `x_compat.py`, `x_utils.py`, or a script's argument handling: shared changes
   regress unrelated commands, so a fix is not done until the whole list is green.
+  The read battery is not sufficient on its own — also run `trends`, `whoami` and
+  `x_article <known-id>` by hand, because those three consume the shared
+  `.endpoint_ids.json` table by name and the smoke list has not always covered them.
   A BARE run is read-only (17 checks; the post check is `--dry-run`), so run it
   without asking for approval. Only `--like <id>` mutates the account — leave that
   one out unless the user has approved liking a specific tweet.

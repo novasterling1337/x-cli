@@ -38,7 +38,11 @@ cd ~/.hermes/skills/x-cli
 publish.** Each probe is a write attempt and feeds the same gate: in a measured run a
 quote probe answered `385`, and after a handful of probes every quote variant — the
 real target, another tweet by the same author, an unrelated third party, our own
-tweet — answered `226`. Probing escalates the refusal it is measuring, and a probe
+tweet — answered `226`. The same escalation happens to the plain path: a real `385`
+went to `344` on the same afternoon after repeated probes, and a quota code loses the
+rest of the day, not one post. So a probe result is a one-shot reading — record the
+number, stop, and treat "signer mints a valid id" (`probe_txid_handshake.py`, no
+network write) as the reusable check instead of re-measuring the gate. Probing escalates the refusal it is measuring, and a probe
 spaced minutes apart still counts.
 
 ## Diagnosing in the right order
