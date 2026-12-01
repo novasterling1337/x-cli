@@ -8,7 +8,7 @@ for twikit's parser or write a thin replacement on `Client`.
 
 | Symptom | Layer | Where to look |
 | --- | --- | --- |
-| `Couldn't get KEY_BYTE indices` on EVERY command | client-transaction-id | already patched: derivation skipped under a placeholder id |
+| `Couldn't get KEY_BYTE indices` on EVERY command | client-transaction-id | reads: already patched (placeholder). writes: `x_txid.py` + `scripts/txid/` |
 | GraphQL `404 {"errors":[{"code":34}]}` | stale query id | `refresh_query_ids()` / `.endpoint_ids.json` |
 | GraphQL 404 that survives a fresh query id | retired operation | find the replacement op in the bundle (step 2) |
 | `KeyError: 'legacy'` / `'urls'` / missing field on a parsed object | payload shape | normalizers in `x_compat.py` |

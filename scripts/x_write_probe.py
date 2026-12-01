@@ -17,9 +17,9 @@ Run ONCE per diagnosis. Every probe is a write attempt and feeds the same gate:
 repeating it escalates the refusal it is measuring.
 
 Usage:
-    .venv/bin/python scripts/x_write_probe.py
-    .venv/bin/python scripts/x_write_probe.py --quote <tweet-url-or-id>
-    .venv/bin/python scripts/x_write_probe.py --quiet     # exit code only
+    .venv-write/bin/python scripts/x_write_probe.py
+    .venv-write/bin/python scripts/x_write_probe.py --quote <tweet-url-or-id>
+    .venv-write/bin/python scripts/x_write_probe.py --quiet     # exit code only
 
 Exit: 0 gate open, 3 code 226, 4 code 344, 5 other refusal, 1 error/no answer.
 """
@@ -29,7 +29,7 @@ import json
 import re
 import sys
 
-from x_utils import get_client
+from x_write_twifork import build_client
 
 BOGUS_REPLY = "1"  # cannot exist; keeps the probe from ever publishing
 
@@ -46,7 +46,9 @@ def tweet_id(value: str) -> str:
 
 
 async def probe(quote: str | None) -> tuple[int, dict]:
-    client = await get_client()
+    # build_client, not the read path: the probe has to exercise the same
+    # transport and signing the poster uses, or it measures the wrong gate.
+    client = await build_client()
     attachment = (f"https://x.com/i/status/{tweet_id(quote)}" if quote else None)
     resp, _ = await client.gql.create_tweet(
         False, "probe", [], None, BOGUS_REPLY, attachment,

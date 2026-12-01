@@ -38,27 +38,9 @@ COOKIES_PATH = SKILL_DIR / "cookies.json"
 EXIT_REFUSED = 3
 EXIT_BACKEND = 4
 
-# The handshake's HTML fetch must NOT carry the GraphQL bearer: with live login
-# cookies, x.com answers 401 with a 0-byte body and twifork then blames the
-# cookies ("InvalidSession"). Strip it and the page returns 200 with the
-# webpack manifest. Verified 2026-10-29 against twifork 2.4.0.
-STRIP_FOR_HTML = {"authorization", "content-type"}
-
-
-def patch_handshake_headers() -> None:
-    from twikit.x_client_transaction import transaction as T
-
-    original = T.ClientTransaction.init
-    if getattr(original, "_xcli_patched", False):
-        return
-
-    async def init(self, session, headers):
-        clean = {k: v for k, v in (headers or {}).items()
-                 if k.lower() not in STRIP_FOR_HTML}
-        return await original(self, session, clean)
-
-    init._xcli_patched = True
-    T.ClientTransaction.init = init
+# Signing is delegated to X's own x-web bundle through Node (see x_txid.py).
+# twikit's ClientTransaction is replaced wholesale, so the old HTML-fetch header
+# patch that kept its handshake alive is gone with the webpack chunk map it read.
 
 
 def extract_tweet_id(value: str) -> str:
@@ -67,10 +49,11 @@ def extract_tweet_id(value: str) -> str:
 
 
 async def build_client():
-    """Impersonated client with cookies, handshake primed. Returns Client."""
+    """Impersonated client with cookies, signing primed. Returns Client."""
     from twikit.client.client import Client
 
-    patch_handshake_headers()
+    import x_txid
+
     if not COOKIES_PATH.exists():
         print(json.dumps({"error": f"no cookies at {COOKIES_PATH}"}), file=sys.stderr)
         raise SystemExit(EXIT_BACKEND)
@@ -88,7 +71,14 @@ async def build_client():
         client = Client("en-US")
 
     client.set_cookies(cookies)          # positional: kwargs raise TypeError on 2.4.0
-    await client.client_transaction.init(client.http, client._base_headers)
+
+    # X signs every mutating request with X-Client-Transaction-Id. twikit's
+    # derivation (webpack chunk map in the HTML) has been dead since X moved the
+    # client to x-web, so signing is delegated to X's own bundle via Node. The
+    # page those keys come from is fetched here, through this client, so the id
+    # matches the transport, proxy and cookies of the write that follows.
+    await x_txid.prime_from_client(client)
+    x_txid.patch_twikit(client)
     return client
 
 

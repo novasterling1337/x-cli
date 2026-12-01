@@ -135,12 +135,12 @@ lands — do not report it to the user as a proven fix.
   gate escalates (it goes `226` -> `226` -> silent drop). A per-day write cap plus a
   minimum gap between any two writes buys more safety than any amount of jitter.
 
-## The placeholder transaction id
+## The transaction id is real now, and it is the first suspect
 
-`x_compat.py` sends a fixed placeholder `X-Client-Transaction-Id` because the original
-`ondemand.s` derivation source is no longer served. Reads tolerate it forever; writes
-are where it becomes a suspect, and quote writes are the most reliably refused. Do
-not spend an incident trying to derive a real id — check whether the bundle list
-still contains `ondemand.s` (the shim scrapes `main.`/`vendor.`/`ondemand.`) and if it
-is absent, say so and stop. The gate decays with time and with silence, not with
-better camouflage invented under pressure.
+The read path (`x_compat.py`) still sends a placeholder `X-Client-Transaction-Id`, which
+reads tolerate forever. **Writes do not tolerate it.** A refused write with a placeholder
+comes back as `344`, which reads exactly like a daily send cap and is not one; the same
+write, signed, came back `226`, and signed + impersonated + primed through the same client
+came back `385` (open). Before spending an incident on a quota, a schedule or the copy,
+run `scripts/probe_txid_handshake.py` (no write) and then `scripts/x_write_probe.py` once.
+Signing internals and failure modes: `references/x-web-txid-signing.md`.

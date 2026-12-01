@@ -18,3 +18,9 @@ skill-card.md
 
 # second interpreter: twifork write backend (module name collides with twikit)
 .venv-write/
+
+# txid signer: dependencies and per-session caches (rebuild with `npm i jsdom`)
+scripts/txid/node_modules/
+scripts/txid/entry/
+scripts/txid/page.home.html
+scripts/txid/page.home.html.ua

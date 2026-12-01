@@ -38,22 +38,26 @@ curl -s https://pypi.org/pypi/<package>/json                   # info.version, r
 
 ## The write-path question is answered by probe, not reputation
 
-The `X-Client-Transaction-Id` handshake is what separates a build that can WRITE from one
-that can only READ. Run `scripts/probe_txid_handshake.py` against a candidate before
-recommending it. Three distinct outcomes, and they mean different things:
+The `X-Client-Transaction-Id` is what separates a build that can WRITE from one that can
+only READ. No packaged build can produce one any more: X moved the web client to `x-web`
+and the webpack chunk map twikit/twifork parse is gone from the HTML. This skill signs
+outside the library (`scripts/x_txid.py` + `scripts/txid/`, see
+`references/x-web-txid-signing.md`), so judging a candidate fork now means:
 
-| Output | Meaning |
-| --- | --- |
-| `Couldn't get KEY_BYTE indices` | Packaged parser is stale; the handshake cannot complete; writes are dead. Reads may still pass on the lenient path — which is exactly why "reads work" is not evidence of health. |
-| `InvalidSession` / `logged-out page shell` | Handshake code is healthy and merely has no session. This is the pass result — confirm with a real cookie file. |
-| A transaction id string | Fully healthy. |
+1. `scripts/probe_txid_handshake.py` — does the Node signer still find X's generator
+   module in the live bundle? (`0` healthy, `1` layout changed, `2` needs a valid session.)
+2. `scripts/x_write_probe.py` — one signed `CreateTweet` with an impossible `reply_to`.
+   `385` open, `226` anti-automation, `344` send cap.
 
-X enforces the transaction header **selectively**: reads tolerate a placeholder or a
-stale key, writes are strictly checked. A library that reads perfectly while every
-mutation is refused, 404s, or trips the anti-automation gate is showing this signature —
-do not send yourself looking for a bug in the mutation payload.
+A fork whose handshake raises `InvalidSession` is not evidence of a dead session: that
+message means it looked for a webpack manifest and did not find one, which is now the
+normal state of x.com.
 
-## twifork's handshake fetches x.com WITH the API Bearer header — fix it before judging the cookies
+## Historical: twifork's handshake fetched x.com WITH the API Bearer header
+
+*Obsolete as of the x-web move: this skill no longer runs twikit's handshake at all, so
+there is no HTML fetch to patch. Kept because the 401-with-0-bytes signature is still the
+first thing to suspect in any other tool that scrapes `/home` with API headers attached.*
 
 `ClientTransaction.init(session, headers)` performs the HTML fetch of `https://x.com/` using
 the header dict it is handed, and `Client` hands it `_base_headers`. That dict carries

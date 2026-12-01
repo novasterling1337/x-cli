@@ -40,22 +40,31 @@ python3 -m venv .venv && .venv/bin/pip install -r scripts/requirements.txt
 ### The write backend (second interpreter, REQUIRED for posting)
 
 twikit 2.3.3 **cannot post at all** — it cannot build an `X-Client-Transaction-Id`
-(`Couldn't get KEY_BYTE indices`) and X enforces that header on writes only, which is why
-reads work perfectly while every mutation is refused. The fix is twifork 2.4.0, but it
-installs a module ALSO named `twikit`, so it cannot live in `.venv` without clobbering the
-pinned 2.3.3 the read path and `x_compat.py` depend on. Use a second interpreter:
+(`Couldn't get KEY_BYTE indices`) and X refuses unsigned mutations, which is why reads
+work perfectly while every write is refused. twifork 2.4.0 has the same dead derivation
+(X moved the web client to `x-web` and stopped shipping the webpack chunk map it parses),
+so the id is now produced by running X's own signer module under Node: `scripts/x_txid.py`
+plus `scripts/txid/`. twifork still owns the write requests themselves, and it installs a
+module ALSO named `twikit`, so it cannot live in `.venv` without clobbering the pinned
+2.3.3 the read path and `x_compat.py` depend on. Use a second interpreter:
 
 ```bash
 cd ~/.hermes/skills/x-cli
 .venv/bin/python -m venv .venv-write
 .venv-write/bin/pip install "twifork[impersonate]"
+cd scripts/txid && npm i jsdom && cd ../..
+.venv-write/bin/python scripts/probe_txid_handshake.py    # -> signer OK
 .venv-write/bin/python scripts/x_write_twifork.py whoami   # -> {"screen_name": ...}
 ```
 
 `scripts/x_post.py` detects `.venv-write` and delegates every write to
 `scripts/x_write_twifork.py`; with no `.venv-write` present it falls back to the old
 twikit path, so a host that skips this step behaves exactly as before. `--dry-run` shows
-which backend would send. `.venv-write/` is gitignored.
+which backend would send. `.venv-write/` and `scripts/txid/node_modules/` are gitignored.
+
+Signing needs Node >= 18 and jsdom (installed above). Without them every write fails
+before it is sent, with the reason in `x_txid.TxidError`; reads are unaffected. Details,
+the failure modes and the verification ladder: `references/x-web-txid-signing.md`.
 
 `python3` must be >= 3.10 (twikit's floor; some macOS systems are older). The pinned
 twikit 2.3.3 installs and runs on CPython 3.11 through 3.14 — verified on 3.11.15 and
@@ -86,7 +95,7 @@ twikit 2.x `set_cookies` passes the parsed JSON straight to `httpx.Cookies.updat
 
 - Prefer cookies over username/password: `config.json` stores a password in plaintext, and twikit's login flow trips X CAPTCHAs.
 - Never hunt the user's local browser cookie stores on your own. Chrome/Arc cookies are Keychain-encrypted on macOS and reading them needs an interactive unlock. Ask the user to paste the two values. Extraction steps per browser are in `references/auth-setup.md`.
-- `x_auth.py check` only reports whether `config.json` and the cookie file EXIST; its "check" is not a liveness probe. `x_auth.py whoami` does work (it now reads the user id through the GraphQL `Viewer` query), and so does `.venv/bin/python scripts/x_extra.py user-info <known-handle>` - either returning real data means the cookies are alive.
+- `x_auth.py check` only reports whether `config.json` and the cookie file EXIST; its "check" is not a liveness probe. For liveness run `.venv/bin/python scripts/x_extra.py user-info <known-handle>`: real profile data back means the cookies are alive. `whoami` reads the user id through the GraphQL `Viewer` query, which rotates independently of the session, so a `404 {"errors":[{"code":34}]}` there is a retired operation to refresh and never evidence that the cookies died.
 - Cookies are a live account session, so treat them as expiring: when a read fails, re-run that GraphQL probe before concluding anything about the script or the target account.
 
 Full auth recipe, including what to do when a task arrives before any of this exists: `references/auth-setup.md`.
@@ -215,7 +224,12 @@ When asked for variations of a post, the deliverable is drafts the user can pick
   with `186` ("needs to be a bit shorter"). Draft to 280 even when the user says the
   limit does not apply to them, and when they ask for a longer body, say once that the
   long-form version has to go up in the X UI rather than through this backend. A quoted
-  post's text does not consume the 280, so quote-tweet copy can use all of it.
+  post's text does not consume the 280, so quote-tweet copy can use all of it. **A URL
+  counts as 23 characters no matter how long it is**, so a link post that measures 260
+  raw is about 160 by X's count. Measure both, print the weighted one first, and never
+  cut a fact out of a link post because the raw length or a plain character checker says
+  it is over: `len(re.sub(r"https?://\S+", "x"*23, text))`. The compose box agrees with
+  the weighted number, so a link post that reads "285 chars" in a raw count still fits.
 - **Adopt the user's framing and their exact terms.** If they describe their setup as one
   system, do not split it into "two instances" or any other structure they did not name,
   even where the underlying facts support it — a reframe reads as a correction of their
@@ -229,6 +243,21 @@ When asked for variations of a post, the deliverable is drafts the user can pick
   drafts assert something about them so they can cut or edit it.
 - **Voice:** direct, specific, sharp; no hashtags, no emoji spam, no corporate or
   thought-leadership register. A draft with no real position is not worth offering.
+  For anything written as this account the canonical rules are already on disk and win
+  over this bullet: `~/.hermes/profiles/miles/skills/social-media/x-skills/references/`
+  holds `voice-rules.md` (house style, hard NOs, length, anti-patterns) and
+  `voice-profile.md` (the @mariodian fingerprint, what is mechanical vs judgment). Read
+  them instead of re-deriving the voice from scratch, then gate every draft with the
+  executable checker the promoter pipeline uses:
+  ```python
+  import sys; sys.path.insert(0, "/Users/nova/.hermes/profiles/miles/scripts")
+  from xkit.voice import check_option
+  check_option(text)   # [] when clean, else labels: chars over 280, em dash, semicolon, hashtag, AI tells
+  ```
+  It reports and never rewrites, so fix the text yourself until the count and the flags
+  move. House style is zero em dashes, zero en dashes, zero semicolons, zero hashtags
+  (stricter than the bundle's generic one-per-tweet allowance), lowercase brand names,
+  capital `I` in anything substantive, and a median length near 120 chars.
 - **Plain beats lyrical.** Short declarative sentences, concrete specifics, ordinary
   words. No metaphor, no simile, no rhetorical flourish, no em-dash cadences. When this
   user says "less prosaic", the fix is cutting the imagery — not the length, not the
@@ -254,6 +283,14 @@ When asked for variations of a post, the deliverable is drafts the user can pick
   claim is not yours to amplify unchecked. When the user's own wording overstates what
   the source supports, offer the narrower version as one of the options and say which
   drafts inherit the overreach, instead of silently rewriting their voice.
+- **Release announcements** for the user's own product (a version bump read from GitHub
+  releases) have their own recipe, and it is read BEFORE drafting rather than after:
+  `references/release-announcements.md` covers verifying
+  the technical claim against the tag diff, checking the store listing version before
+  claiming availability, folding several versions under the latest tag, and the shapes to
+  offer. Two rules carry over into every other draft: a post whose text contains a URL is
+  billed at the URL tier, so name paths without a domain unless the link is the point, and
+  one option in the set should cost the user something.
 
 ### Interact (`x_interact.py`)
 ```bash
@@ -355,8 +392,11 @@ x.com frontend: without it every command dies with
 `Exception: Couldn't get KEY_BYTE indices`. Five things:
 
 1. `X-Client-Transaction-Id` derivation. twikit looks for an `ondemand.s` webpack
-   mapping in the x.com HTML; X no longer ships it. X accepts GraphQL requests
-   with a placeholder id (including `FavoriteTweet`), so the derivation is skipped.
+   mapping in the x.com HTML; X no longer ships one. Reads accept a placeholder id,
+   so the derivation is skipped on the read path. Writes do NOT accept it, and they
+   must not go through this shim: `x_write_twifork.build_client()` replaces
+   `ClientTransaction` with a real signer (`scripts/x_txid.py`,
+   `references/x-web-txid-signing.md`).
 2. Live GraphQL query ids. twikit's hardcoded `queryId`s 404 (`code: 34`).
    `refresh_query_ids()` re-reads the pairs from X's client bundle, cached 24h in
    `.endpoint_ids.json`, and is called from `get_client()`. Refreshing is what
@@ -373,7 +413,7 @@ x.com frontend: without it every command dies with
 
 | Command | State |
 | --- | --- |
-| `x_auth.py check`, `whoami` | works |
+| `x_auth.py check`, `whoami` | `check` only reports file presence. `whoami` rides the GraphQL `Viewer` query, which rotates on its own (`404 code 34`); use `x_extra.py user-info <known-handle>` as the liveness probe |
 | `x_read.py tweet/user/timeline/foryou/thread/replies/mentions/highlights/search-user` | works |
 | `x_search.py` | works (via the POST fallback) |
 | `x_extra.py user-info/followers/following/trends/bookmarks/notifications` | works |
@@ -472,12 +512,11 @@ Everything above works today, so a failure now means one of these, in order:
    initial_state.json` answers 404 to twikit's user agent and 200 to a browser
    one, with identical cookies.
 
-Do NOT reach for a real `X-Client-Transaction-Id` as a first move: reads accept the
-placeholder indefinitely, the original derivation algorithm is gone from the bundle,
-and deriving a replacement is a reverse-engineering project. The one place it stays a
-live suspect is a WRITE that keeps getting refused while reads work (see item 5) —
-check whether the bundle list still serves `ondemand.s` before spending more than a
-few minutes on it.
+Do NOT reach for a real `X-Client-Transaction-Id` as a first move when only reads fail:
+reads accept the placeholder indefinitely. It is the FIRST thing to check when a WRITE is
+refused while reads work — unsigned writes come back as `344` or `226`, which reads like a
+quota or an automation flag and is neither. Run `scripts/probe_txid_handshake.py` (signer
+health, no write) and then `scripts/x_write_probe.py` (one write attempt, `385` = open).
 
 4. `KeyError: 'user_results'` from twikit's `tweet_from_data`. X varies the payload
    shape between identical requests (author block withheld, visibility wrapper), so
@@ -506,6 +545,20 @@ and the scheduler rules that follow from it (park on
 226/344/429/32, one attempt a day on a code with no policy, never spend a per-task
 retry budget on a session gate, retry a silent drop only across ticks):
 `references/x-write-refusals.md`.
+
+6. A WRITE is refused and nothing was sent. The `InvalidSession: x.com returned the
+   logged-out page shell ... no webpack manifest` message is gone from this skill, because
+   nothing here runs twikit's handshake any more. If another tool shows it, it is blaming
+   the cookies for a page that never had a webpack chunk map: fetch `https://x.com/home`
+   with the same cookies and a browser UA and read the title. `Home / X` with no login form
+   means the session is alive and the derivation is the broken half; a login form means the
+   cookies really are dead.
+   Measured order of the three refusal codes on this write path, same account, same
+   afternoon: **no signature → `344`**, **signed but plain-httpx transport under a
+   mismatched UA → `226`**, **signed, `impersonate="chrome124"`, page fetched through that
+   same client → `385`** (open). So `344` is not a daily cap and `226` is not an account
+   flag until the signature and the transport have been ruled out — check
+   `scripts/probe_txid_handshake.py` first, then `scripts/x_write_probe.py` once.
 
 ## Mention-triggered reply bots
 
