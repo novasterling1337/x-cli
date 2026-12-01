@@ -30,7 +30,7 @@ Do not try to lift the cookies out of the browser's own store. Chrome and Arc en
 Offer the user the choice, and state the tradeoff plainly:
 
 - Paste the two values in chat: fastest, but the token then lives in session history and in any logs of it.
-- Write the file themselves: `nano ~/.hermes/skills/x-cli/cookies.json`, pasting the one-line flat map. Nothing lands in chat.
+- Write the file themselves: `nano ~/.hermes/profiles/miles/skills/x-cli/cookies.json`, pasting the one-line flat map. Nothing lands in chat.
 
 Either way, never echo a cookie value back in a reply, and never print cookie contents while debugging. Print names and lengths if you need to prove the file is populated.
 

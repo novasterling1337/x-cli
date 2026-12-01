@@ -75,8 +75,8 @@ that had no working path at all:
 ### As a Hermes skill (agent use)
 
 ```bash
-git clone https://github.com/novasterling1337/x-cli ~/.hermes/skills/x-cli
-cd ~/.hermes/skills/x-cli
+git clone https://github.com/novasterling1337/x-cli ~/.hermes/profiles/miles/skills/x-cli
+cd ~/.hermes/profiles/miles/skills/x-cli
 
 python3 -m venv .venv
 .venv/bin/pip install -r scripts/requirements.txt

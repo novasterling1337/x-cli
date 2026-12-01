@@ -21,7 +21,7 @@ Get the skill onto the machine one of two ways:
 
 - **From the repo (preferred: complete, and updatable with `git pull`):**
   ```bash
-  git clone https://github.com/novasterling1337/x-cli ~/.hermes/skills/x-cli
+  git clone https://github.com/novasterling1337/x-cli ~/.hermes/profiles/miles/skills/x-cli
   ```
 - **Through the Hermes hub** (installs into `<HERMES_HOME>/skills/x-cli`) — pin a commit SHA, not `main`:
   ```bash
@@ -32,7 +32,7 @@ Get the skill onto the machine one of two ways:
 Then, from the skill directory:
 
 ```bash
-cd ~/.hermes/skills/x-cli
+cd ~/.hermes/profiles/miles/skills/x-cli
 python3 -m venv .venv && .venv/bin/pip install -r scripts/requirements.txt
 .venv/bin/python scripts/x_auth.py check
 ```
@@ -49,9 +49,9 @@ module ALSO named `twikit`, so it cannot live in `.venv` without clobbering the 
 2.3.3 the read path and `x_compat.py` depend on. Use a second interpreter:
 
 ```bash
-cd ~/.hermes/skills/x-cli
+cd ~/.hermes/profiles/miles/skills/x-cli
 .venv/bin/python -m venv .venv-write
-.venv-write/bin/pip install "twifork[impersonate]"
+.venv-write/bin/pip install "twifork[impersonate]==2.4.0"   # pinned: 2.4.1 is unverified
 cd scripts/txid && npm i jsdom && cd ../..
 .venv-write/bin/python scripts/probe_txid_handshake.py    # -> signer OK
 .venv-write/bin/python scripts/x_write_twifork.py whoami   # -> {"screen_name": ...}
@@ -95,7 +95,7 @@ twikit 2.x `set_cookies` passes the parsed JSON straight to `httpx.Cookies.updat
 
 - Prefer cookies over username/password: `config.json` stores a password in plaintext, and twikit's login flow trips X CAPTCHAs.
 - Never hunt the user's local browser cookie stores on your own. Chrome/Arc cookies are Keychain-encrypted on macOS and reading them needs an interactive unlock. Ask the user to paste the two values. Extraction steps per browser are in `references/auth-setup.md`.
-- `x_auth.py check` only reports whether `config.json` and the cookie file EXIST; its "check" is not a liveness probe. For liveness run `.venv/bin/python scripts/x_extra.py user-info <known-handle>`: real profile data back means the cookies are alive. `whoami` reads the user id through the GraphQL `Viewer` query, which rotates independently of the session, so a `404 {"errors":[{"code":34}]}` there is a retired operation to refresh and never evidence that the cookies died.
+- `x_auth.py check` only reports whether `config.json` and the cookie file EXIST; its "check" is not a liveness probe. For liveness run `.venv/bin/python scripts/x_extra.py user-info <known-handle>`: real profile data back means the cookies are alive. `whoami` reads the user id through the GraphQL `viewerQuery` operation, which rotates independently of the session, so a `404 {"errors":[{"code":34}]}` there is a retired operation to refresh and never evidence that the cookies died.
 - Cookies are a live account session, so treat them as expiring: when a read fails, re-run that GraphQL probe before concluding anything about the script or the target account.
 
 Full auth recipe, including what to do when a task arrives before any of this exists: `references/auth-setup.md`.
@@ -461,15 +461,15 @@ twikit had no working path:
 The repo is the source of truth, so install from it instead of copying files around:
 
 ```bash
-git clone https://github.com/novasterling1337/x-cli ~/.hermes/skills/x-cli
-cd ~/.hermes/skills/x-cli
+git clone https://github.com/novasterling1337/x-cli ~/.hermes/profiles/miles/skills/x-cli
+cd ~/.hermes/profiles/miles/skills/x-cli
 python3 -m venv .venv && .venv/bin/pip install -r scripts/requirements.txt
 cp <your-cookies.json> .                          # auth_token + ct0, see Auth
 .venv/bin/python scripts/x_auth.py whoami
 .venv/bin/python scripts/smoke_test.py            # 17 read-only checks
 ```
 
-Updating that host: `git -C ~/.hermes/skills/x-cli pull`. `cookies.json`, `config.json`,
+Updating that host: `git -C ~/.hermes/profiles/miles/skills/x-cli pull`. `cookies.json`, `config.json`,
 `.venv/` and `.endpoint_ids.json` are all gitignored, so a pull never touches the session
 or the local environment. `cookies.json` is a live account session, not a config file:
 wherever it lands, treat it as a credential.
@@ -487,12 +487,12 @@ Installed hosts: this Mac, and `nova@macmini` (uv CPython 3.11.15).
 A named agent profile gets X access by symlinking, never copying:
 
 ```bash
-ln -s ~/.hermes/skills/x-cli ~/.hermes/profiles/<slug>/skills/x-cli
+ln -s ~/.hermes/profiles/miles/skills/x-cli ~/.hermes/profiles/<slug>/skills/x-cli
 ```
 
 One venv, one `cookies.json`, one rotation point. A copy forks the live session
 credential and the two then drift. Both resolvers used by consuming bundles
-(`<HERMES_HOME>/skills/x-cli`, then `~/.hermes/skills/x-cli`) hit the same
+(`<HERMES_HOME>/skills/x-cli`, then `~/.hermes/profiles/miles/skills/x-cli`) hit the same
 directory through the link, so a profile's reads and writes are the SAME account
 as the main one — say that out loud when wiring it, and keep the per-post
 approval gate intact.
@@ -513,6 +513,37 @@ credentials are unset, so the call dead-ends and reads as "X is broken". Prove
 which backend answered (`read_client()` type, `active_backend()`) and give that
 profile a standing rule naming x-cli — full procedure: the `hermes-agent` skill's
 `installing-skill-bundles` reference, Step 7.
+
+**The link direction is the ownership record.** Whoever holds the real directory owns
+edits; every other profile is a consumer. Decide it from evidence, not from where the
+clone happens to sit: list the profiles' cron jobs and see which lane actually posts. A
+skill whose every caller and every scheduled job lives in one profile belongs to that
+profile.
+
+**This directory cannot be relocated with `mv`.** It carries two interpreters
+(`.venv`, `.venv-write`) and `scripts/txid/node_modules`, and all three bake absolute
+paths in. Moving it means recreating them at the destination
+(`python3 -m venv .venv && .venv/bin/pip install -r scripts/requirements.txt`, then the
+`.venv-write` recipe above, then `npm i jsdom`), so treat a move as an outage window for
+posting, not a file operation.
+
+**The second resolver dies in a move.** Consuming bundles look at
+`<HERMES_HOME>/skills/x-cli` and then at a hardcoded `~/.hermes/profiles/miles/skills/x-cli`. After a
+relocation the fallback is gone, so callers that run outside a profile-aware cron (a bare
+`python3` from a scripts dir, where `HERMES_HOME` is unset) must be given
+`X_CLI_SKILL_DIR` pointing at the new location. `xcli_client.find_x_cli()` reads that
+variable first.
+
+**Audit for duplicates before handing it over.** `diff -rq` a profile's copy against the
+canonical one: byte-identical means delete the copy, since two copies of one cookie jar
+is two answers to "whose session expired". A second, differently-shaped X skill in the
+same profile (an `xurl` CLI, a scraper) is not a duplicate to delete but IS a routing
+competitor, and its description will win a model's pick — name x-cli explicitly there.
+
+**Commit and push before the ownership flips.** Curators write into this tree
+concurrently and it can be dirty without you touching it; `git status --porcelain` first,
+and commit their edits under their own message so the new owner starts from a clean,
+pushed tip.
 
 ## When a command fails anyway
 
@@ -642,7 +673,7 @@ Set `"proxy": "http://user:pass@host:port"` in config.json.
 
 ## This install is a git working copy
 
-`~/.hermes/skills/x-cli` is a clone of `novasterling1337/x-cli` — a maintained fork of
+`~/.hermes/profiles/miles/skills/x-cli` is a clone of `novasterling1337/x-cli` — a maintained fork of
 `ignsoftwarellc/x-cli` (kept as the `upstream` remote). It is the canonical source: edit
 here, verify with `scripts/smoke_test.py`, then commit and push. `README.md` documents the
 fork's changes relative to upstream, and the repo is public so any other Hermes host can

@@ -92,7 +92,7 @@ the user hears the wrong time of day.
 
 1. **Read the target tweet first**:
    ```bash
-   cd ~/.hermes/skills/x-cli && ./.venv/bin/python scripts/x_read.py tweet <id> --json
+   cd ~/.hermes/profiles/miles/skills/x-cli && ./.venv/bin/python scripts/x_read.py tweet <id> --json
    ```
    Confirm it exists and draft against its actual text and date. `x_meta.py` in the miles
    scripts dir is the reader that also returns the tweet a reply quotes, when the context

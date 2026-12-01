@@ -25,7 +25,7 @@ an impossible `reply_to` (tweet id `1`) plus an optional `attachment_url`, so X 
 reject the request and nothing can ever land. What comes back identifies the layer:
 
 ```bash
-cd ~/.hermes/skills/x-cli
+cd ~/.hermes/profiles/miles/skills/x-cli
 .venv/bin/python scripts/x_write_probe.py                      # plain write
 .venv/bin/python scripts/x_write_probe.py --quote <tweet-url>  # quote write
 ```
