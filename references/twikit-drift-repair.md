@@ -9,7 +9,8 @@ for twikit's parser or write a thin replacement on `Client`.
 | Symptom | Layer | Where to look |
 | --- | --- | --- |
 | `Couldn't get KEY_BYTE indices` on EVERY command | client-transaction-id | reads: already patched (placeholder). writes: `x_txid.py` + `scripts/txid/` |
-| GraphQL `404 {"errors":[{"code":34}]}` | stale query id | `refresh_query_ids()` / `.endpoint_ids.json` |
+| GraphQL `404 {"errors":[{"code":34}]}` | stale query id | `scripts/x_qids.py --operation <Op>`; `.endpoint_ids.json` |
+| GraphQL `422 GRAPHQL_VALIDATION_FAILED` naming a camelCase variable | operation renamed + re-shaped | `references/x-web-query-ids.md`; no id fixes this |
 | GraphQL 404 that survives a fresh query id | retired operation | find the replacement op in the bundle (step 2) |
 | `KeyError: 'legacy'` / `'urls'` / missing field on a parsed object | payload shape | normalizers in `x_compat.py` |
 | `404` on a `/i/api/1.1/...` path with valid cookies | user agent or retirement | step 4 |
@@ -18,19 +19,18 @@ for twikit's parser or write a thin replacement on `Client`.
 
 ## 2. Read the live operation ids out of X's client bundle
 
-The bundle is the source of truth for `queryId`/`operationName` pairs:
+Do not hand-roll this any more; the pairs are no longer webpack literals. Run:
 
-```python
-import re, httpx
-html = httpx.get("https://x.com/", headers={"User-Agent": "Mozilla/5.0"}).text
-bundle_url = re.search(r'(https://abs\.twimg\.com/[^"]*main\.[a-z0-9]+\.js)', html).group(1)
-bundle = httpx.get(bundle_url).text
-pairs = dict((op, qid) for qid, op in re.findall(r'queryId:"([\w-]+)",operationName:"([\w-]+)"', bundle))
-print({op: qid for op, qid in pairs.items() if 'Trend' in op or 'Explore' in op})
+```bash
+.venv/bin/python scripts/x_qids.py --refresh          # crawl, print summary
+.venv/bin/python scripts/x_qids.py --operation Viewer # one operation's id
+.venv/bin/python scripts/x_qids.py --json             # full table
 ```
 
-Then grep the bundle for `operationName:"..."` to find an operation whose *name*
-matches the data you want, instead of guessing at the old endpoint's replacement.
+The slow path, if that script itself needs repair: `scrape(cookies)` in
+`scripts/x_qids.py` shows the two-step walk (entry bundle → chunk graph) and the
+Relay-artifact regex. `references/x-web-query-ids.md` explains why a
+`queryId:"…"` grep finds nothing on the current build.
 
 ## 3. Probe the candidate operation raw, before writing any code
 

@@ -397,23 +397,34 @@ x.com frontend: without it every command dies with
    must not go through this shim: `x_write_twifork.build_client()` replaces
    `ClientTransaction` with a real signer (`scripts/x_txid.py`,
    `references/x-web-txid-signing.md`).
-2. Live GraphQL query ids. twikit's hardcoded `queryId`s 404 (`code: 34`).
-   `refresh_query_ids()` re-reads the pairs from X's client bundle, cached 24h in
-   `.endpoint_ids.json`, and is called from `get_client()`. Refreshing is what
-   made search, followers/following and tweets work again.
-3. Payload normalizers. Refreshed ids return the newer model (`core`/`avatar`, no
+2. Live GraphQL query ids. twikit's hardcoded `queryId`s eventually 404
+   (`code: 34`). `scripts/x_qids.py` crawls X's current client build and caches
+   `{operationName: queryId}` in `.endpoint_ids.json` (keyed by entry bundle,
+   shared by both interpreters). It REPLACES the scraper that read
+   `responsive-web/client-web/*.js`: that client is gone, and the pairs now live
+   inside Relay artifacts in ~1200 content-hashed chunks
+   (`references/x-web-query-ids.md`).
+3. Live ids are applied per call, not up front. `refresh_query_ids()` only warms
+   the registry; it no longer rewrites `Endpoint` constants, because the registry's
+   ids belong to a newer client generation that renamed operations (`Viewer` ->
+   `viewerQuery`) and changed variables (`screen_name` -> `screenName`, plus
+   required `__relay_internal__pv__…` switches). Overwriting a working id buys a
+   `422`. Instead `_patch_gql_live_id_retry` swaps in the registry id only after X
+   answers `404`, and lets a following `422` surface as the real drift it is.
+4. Payload normalizers. Refreshed ids return the newer model (`core`/`avatar`, no
    `legacy`), which `User.__init__`/`Tweet.__init__` reject. The shim synthesizes
    the legacy object and pads every indexed key, so old and new shapes both parse.
-4. GET-to-POST fallback. `SearchTimeline` answers 404 to GET and 200 to POST; a
+5. GET-to-POST fallback. `SearchTimeline` answers 404 to GET and 200 to POST; a
    `NotFound` on a GraphQL GET is retried as POST.
-5. `Client.user_id` via the GraphQL `Viewer` query instead of the retired v1.1
-   `account/settings.json` (this is what un-broke `whoami`).
+6. `Client.user_id` via the graph viewer operation instead of the retired v1.1
+   `account/settings.json` (this is what un-broke `whoami` and `mentions`). The
+   operation is `viewerQuery` now, and it needs two Relay switches echoed back.
 
 ## Command status (verified against the live account)
 
 | Command | State |
 | --- | --- |
-| `x_auth.py check`, `whoami` | `check` only reports file presence. `whoami` rides the GraphQL `Viewer` query, which rotates on its own (`404 code 34`); use `x_extra.py user-info <known-handle>` as the liveness probe |
+| `x_auth.py check`, `whoami` | `check` only reports file presence. `whoami` rides the `viewerQuery` operation, renamed from `Viewer`; if it 404s again, `python scripts/x_qids.py --operation viewerQuery` says whether the registry still knows it |
 | `x_read.py tweet/user/timeline/foryou/thread/replies/mentions/highlights/search-user` | works |
 | `x_search.py` | works (via the POST fallback) |
 | `x_extra.py user-info/followers/following/trends/bookmarks/notifications` | works |
@@ -504,10 +515,14 @@ Everything above works today, so a failure now means one of these, in order:
 
 1. Expired session. Cookies are a live login; a 401/403 on a command that used to
    work means re-auth, not a bug. Confirm with `x_extra.py user-info <handle>`.
-2. A rotated operation. If a GraphQL call returns `404 {"errors":[{"code":34}]}`
-   after a successful `refresh_query_ids()`, X retired that operation itself and
-   the endpoint needs re-discovery from the live bundle (see the shim's data
-   source: `/i/api/graphql/<id>/<Operation>` pairs in `main.*.js`).
+2. A rotated operation. If a GraphQL call returns `404 {"errors":[{"code":34}]}` even
+   after the retry patched a registry id in, X does not serve that operation under
+   that name any more. Ask the registry what it has:
+   `python scripts/x_qids.py --operation <Operation>` (`--refresh` to re-crawl). The
+   source is the Relay-artifact table inside the `x-web/x-web` chunks — there are no
+   `/i/api/graphql/<id>/<Operation>` pairs in any `main.*.js` any more. A retry that
+   answers `422 GRAPHQL_VALIDATION_FAILED` means the operation was renamed and its
+   variables changed; a query id cannot fix that, the call itself has to move.
 3. v1.1 endpoints that X still serves can be user-agent sensitive: `dm/inbox_
    initial_state.json` answers 404 to twikit's user agent and 200 to a browser
    one, with identical cookies.
@@ -596,6 +611,9 @@ comment", the detection question and the reply question have different answers.
   A BARE run is read-only (17 checks; the post check is `--dry-run`), so run it
   without asking for approval. Only `--like <id>` mutates the account — leave that
   one out unless the user has approved liking a specific tweet.
+- `references/x-web-query-ids.md` + `scripts/x_qids.py` — where X's GraphQL query
+  ids actually live now (Relay artifacts in ~1200 `x-web/x-web` chunks), why a live
+  id is not a drop-in for twikit's, and which failures an id can and cannot fix.
 - `references/twikit-drift-repair.md` — how to find the operation that replaced a
   retired one, probe it raw, locate a moved payload field, and decide between
   normalizing and reimplementing.

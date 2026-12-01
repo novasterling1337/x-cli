@@ -15,12 +15,25 @@ twikit-side; the cookies are fine. Four of them are worked around here:
    normal answers for no header, random base64, and numeric values), so the
    derivation is skipped and a placeholder is sent.
 
-2. Stale GraphQL query ids 404 retired operations.
+2. GraphQL query ids moved into a Relay-artifact registry.
    twikit hardcodes `queryId/operationName` pairs that X rotates; dead ones
-   answer `404 {"errors":[{"code":34}]}`, which is what killed search,
-   followers/following and the TweetDetail commands. refresh_query_ids()
-   re-reads the pairs from X's live client bundle, cached 24h in
-   .endpoint_ids.json. Called from x_utils.get_client().
+   answer `404 {"errors":[{"code":34}]}`. The scraper that used to re-read them
+   from `responsive-web/client-web` is dead with that client: X now ships
+   `x-web/x-web/entry-client-<hash>.js` plus ~1200 content-hashed chunks, and
+   each operation is a Relay artifact
+   (`params:{id:`<id>`,metadata:{},name:`<Operation>`,...}`). x_qids.py crawls
+   that build (cached in `.endpoint_ids.json`, keyed by entry bundle) and both
+   interpreters share it.
+
+   Two things the registry does NOT do, both measured:
+   - It does not rewrite twikit's constants. A live id is not a drop-in
+     replacement: newer artifacts renamed operations (`Viewer` -> `viewerQuery`)
+     and changed variables (`screen_name` -> `screenName`, plus required
+     `__relay_internal__pv__…` switches), so a blind rewrite turns a working
+     endpoint into a 422. Ids are consulted only when X answers 404, and the
+     call is retried once with the live id (`_patch_gql_live_id_retry`).
+   - It cannot resurrect an operation whose variables moved; a retry that comes
+     back 422 is real drift and needs code, not a new id.
 
 3. Payload shapes moved on under twikit's parsers.
    Refreshed query ids return the newer profile model (`core`, `avatar`,
@@ -38,18 +51,17 @@ A 404/403 that survives a successful query-id refresh means X retired the
 operation itself; nothing here can fix that.
 """
 
-import json
 import re
-import time
+import sys
 from pathlib import Path
 
 from twikit.tweet import Tweet
 from twikit.user import User
 from twikit.x_client_transaction.transaction import ClientTransaction
 
+import x_qids
+
 SCRIPT_DIR = Path(__file__).parent
-CACHE_PATH = SCRIPT_DIR.parent / ".endpoint_ids.json"
-CACHE_TTL = 24 * 60 * 60
 
 # Base64url-ish placeholder, deliberately not a real transaction id.
 _PLACEHOLDER_TID = "MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDA"
@@ -57,11 +69,6 @@ _PLACEHOLDER_TID = "MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAw
 _UA = (
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
     "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
-)
-
-_QUERY_ID_PATTERNS = (
-    re.compile(r'queryId:"([\w-]+)",operationName:"([\w-]+)"'),
-    re.compile(r'operationName:"([\w-]+)",queryId:"([\w-]+)"'),
 )
 
 # legacy key -> (container in the new payload or None, key inside it)
@@ -230,112 +237,146 @@ def _normalize_tweet_detail(response):
 
 
 def _scrape_query_ids(cookies: dict | None = None) -> dict:
-    """Read every queryId/operationName pair out of X's live client bundle.
+    """Every operation X's live client knows, as {operationName: queryId}.
 
-    x.com only serves the full app shell (with the client-web script tags) to a
-    logged-in session; anonymous requests get a ~40KB stub, so cookies matter.
+    Delegated to x_qids.py, which crawls the x-web build under both
+    interpreters. Kept under this name because the rest of the shim, and the
+    documented repair procedure, refer to it.
     """
-    import httpx
-
-    headers = {'User-Agent': _UA, 'Accept-Language': 'en-US,en;q=0.9'}
-    pairs: dict[str, str] = {}
-    with httpx.Client(headers=headers, cookies=cookies or {}, timeout=25,
-                      follow_redirects=True) as client:
-        html = client.get('https://x.com/').text
-        srcs = set(re.findall(
-            r'src="(https://abs\.twimg\.com/responsive-web/client-web/[^"]+\.js)"', html))
-        wanted = [s for s in srcs if any(k in s for k in ('main.', 'vendor.', 'ondemand.'))]
-        for src in wanted:
-            bundle = client.get(src).text
-            for index, pattern in enumerate(_QUERY_ID_PATTERNS):
-                for first, second in pattern.findall(bundle):
-                    if index == 0:
-                        pairs[second] = first    # queryId first, operationName second
-                    else:
-                        pairs[first] = second    # operationName first
-    return pairs
+    return x_qids.scrape(cookies)["pairs"]
 
 
 def _cached_query_ids(force: bool = False, cookies: dict | None = None) -> tuple[dict, str]:
-    """Return (pairs, status). Refreshes at most once per CACHE_TTL."""
-    if not force and CACHE_PATH.exists():
-        try:
-            cached = json.loads(CACHE_PATH.read_text())
-            if time.time() - cached.get('fetched_at', 0) < CACHE_TTL:
-                return cached.get('pairs', {}), 'cached'
-        except (ValueError, OSError):
-            pass
-    try:
-        pairs = _scrape_query_ids(cookies=cookies)
-    except Exception as exc:                                    # network hiccup
-        if CACHE_PATH.exists():
-            try:
-                return json.loads(CACHE_PATH.read_text()).get('pairs', {}), f'stale ({exc})'
-            except (ValueError, OSError):
-                pass
-        return {}, f'failed ({exc})'
-    if pairs:
-        try:
-            CACHE_PATH.write_text(json.dumps({'fetched_at': time.time(), 'pairs': pairs}))
-        except OSError:
-            pass
-        return pairs, 'fetched'
-    return {}, 'empty'
+    """Return (pairs, status), refreshing at most once per TTL / client build."""
+    return x_qids.load(cookies=cookies, force=force)
 
 
 def refresh_query_ids(force: bool = False, cookies: dict | None = None,
                       verbose: bool = False) -> int:
-    """Rewrite twikit's Endpoint constants with the live query ids. Returns count."""
+    """Warm the query-id registry. Returns how many twikit operations it covers.
+
+    This deliberately does NOT rewrite twikit's Endpoint constants any more.
+    The registry's ids belong to the Relay-artifact client, whose variables are
+    camelCase and whose switches are explicit, so overwriting a working id with
+    a newer one converts a 200 into a 422. Live ids are applied per call, only
+    after X answers 404 (see `_patch_gql_live_id_retry`).
+    """
     from twikit.client.gql import Endpoint
 
     pairs, status = _cached_query_ids(force=force, cookies=cookies)
     if not pairs:
         if verbose:
-            print(f'⚠️  Could not refresh GraphQL query ids ({status})', flush=True)
+            print(f'⚠️  Could not read the GraphQL query-id registry ({status})', flush=True)
         return 0
 
-    updated, missing = 0, []
+    covered, missing = 0, []
     for name, value in list(vars(Endpoint).items()):
         if not isinstance(value, str):
             continue
-        match = re.search(r'/graphql/([\w-]+)/([\w-]+)$', value)
+        match = re.search(r'/graphql/[\w-]+/([\w-]+)$', value)
         if not match:
             continue
-        query_id, operation = match.groups()
-        live = pairs.get(operation)
-        if live:
-            if live != query_id:
-                setattr(Endpoint, name, value.replace(query_id, live, 1))
-                updated += 1
+        if match.group(1) in pairs:
+            covered += 1
         else:
-            missing.append(operation)
+            missing.append(match.group(1))
 
     if verbose:
-        detail = f' ({len(missing)} absent from bundle)' if missing else ''
-        print(f'🔄 GraphQL query ids: {updated} refreshed, source={status}{detail}', flush=True)
-    return updated
+        detail = f', {len(missing)} renamed or absent' if missing else ''
+        print(f'🔄 GraphQL registry: {len(pairs)} operations, source={status}, '
+              f'{covered} of {covered + len(missing)} twikit operations covered{detail}',
+              flush=True)
+    return covered
 
 
-def _viewer_url() -> str | None:
-    pairs, _ = _cached_query_ids()
-    query_id = pairs.get('Viewer')
-    if not query_id:
+def _viewer_request() -> tuple[str, dict] | None:
+    """URL + variables for the logged-in viewer operation, or None.
+
+    X renamed Viewer -> viewerQuery when it moved to the Relay-artifact client,
+    and that operation refuses to run without Relay's own feature switches
+    (measured: 422 "must be defined" naming them, 200 once present).
+    """
+    view = x_qids.viewer_id()
+    if not view:
         return None
-    return f'https://x.com/i/api/graphql/{query_id}/Viewer'
+    operation, query_id = view
+    variables = {'withCommunitiesMemberships': False}
+    if operation == 'viewerQuery':
+        variables |= dict(x_qids.VIEWER_RELAYS)
+    return f'https://x.com/i/api/graphql/{query_id}/{operation}', variables
 
 
 async def user_id_via_viewer(client) -> str:
-    """Authenticated user id via the GraphQL Viewer query (no v1.1 endpoint)."""
-    url = _viewer_url()
-    if not url:
-        raise RuntimeError('Viewer query id not available')
-    data, _ = await client.gql.gql_get(url, {'withCommunitiesMemberships': False}, None)
+    """Authenticated user id via the GraphQL viewer query (no v1.1 endpoint)."""
+    request = _viewer_request()
+    if not request:
+        raise RuntimeError('viewerQuery id not available')
+    url, variables = request
+    from twikit.constants import FEATURES
+
+    data, _ = await client.gql.gql_get(url, variables, FEATURES)
     viewer = ((data or {}).get('data') or {}).get('viewer') or {}
     result = (viewer.get('user_results') or {}).get('result') or {}
     user_id = result.get('rest_id') or result.get('id')
     if not user_id:
         raise RuntimeError('Viewer returned no user id')
     return user_id
+
+
+def _patch_gql_live_id_retry() -> None:
+    """Retry a GraphQL call once with the live id when X has rotated it.
+
+    Replaces the old behaviour of rewriting twikit's Endpoint constants at
+    startup, which broke every endpoint that still worked: the ids in the live
+    registry belong to a different client generation whose operations take
+    camelCase variables and extra Relay switches. Here an id is only ever used
+    after X itself says the old one is gone (404 / code 34), so a working id is
+    never disturbed. A retry that comes back 422 is genuine variable drift and
+    is left to raise, with the operation named on stderr.
+    """
+    from twikit.client.gql import GQLClient
+    from twikit.errors import NotFound
+
+    if getattr(GQLClient, "_x_cli_compat_qid_retry_patched", False):
+        return
+
+    live_ids: dict[str, str] = {}
+
+    def _live_id(operation: str) -> str | None:
+        if operation not in live_ids:
+            pairs, _ = _cached_query_ids()
+            live_ids[operation] = pairs.get(operation) or ""
+        return live_ids[operation] or None
+
+    def _swap(url: str) -> str | None:
+        match = re.search(r'/graphql/([\w-]+)/([\w-]+)', url)
+        if not match:
+            return None
+        current, operation = match.groups()
+        candidate = _live_id(operation)
+        if not candidate or candidate == current:
+            return None
+        return url.replace(f'/graphql/{current}/', f'/graphql/{candidate}/', 1)
+
+    for method in ('gql_get', 'gql_post'):
+        original = getattr(GQLClient, method, None)
+        if original is None:
+            continue
+
+        async def wrapper(self, url, *args, _original=original, **kwargs):
+            try:
+                return await _original(self, url, *args, **kwargs)
+            except NotFound:
+                retried = _swap(url)
+                if not retried:
+                    raise
+                print(f'note: {url.rsplit("/", 1)[-1]} 404ed on its baked query id; '
+                      f'retrying with the registry id', file=sys.stderr)
+                return await _original(self, retried, *args, **kwargs)
+
+        setattr(GQLClient, method, wrapper)
+
+    GQLClient._x_cli_compat_qid_retry_patched = True
 
 
 def apply_patches() -> None:
@@ -381,6 +422,7 @@ def apply_patches() -> None:
     _patch_client_user_id()
     _patch_tweet_detail()
     _patch_gql_get_post_fallback()
+    _patch_gql_live_id_retry()
     _patch_get_trends()
 
 

@@ -37,10 +37,12 @@ that had no working path at all:
    with `Couldn't get KEY_BYTE indices`. X accepts GraphQL requests with a placeholder
    id (verified against `UserByScreenName`, `Viewer` and the `FavoriteTweet`
    mutation), so the derivation is skipped.
-2. **GraphQL query ids refreshed from X's live bundle.** twikit's hardcoded ids answer
-   `404 {"errors":[{"code":34}]}`, which is what killed search, followers/following
-   and TweetDetail. `refresh_query_ids()` re-reads the pairs from the client bundle,
-   cached 24h in `.endpoint_ids.json`, and is called from `get_client()`.
+2. **GraphQL query ids refreshed from X's live client build.** twikit's hardcoded ids
+   eventually answer `404 {"errors":[{"code":34}]}`. `scripts/x_qids.py` crawls the
+   current `x-web/x-web` build and caches `{operationName: queryId}` in
+   `.endpoint_ids.json`, keyed by entry bundle, shared by both interpreters. The
+   registry does not overwrite twikit's constants: newer operations renamed and
+   re-shaped their variables, so a live id is only substituted after a 404.
 3. **Payload normalizers.** Refreshed ids return the newer profile model (`core`,
    `avatar`, no `legacy` object) which twikit's `User`/`Tweet` parsers reject. The shim
    synthesizes the legacy shape and pads every indexed key, so old and new payloads
@@ -302,9 +304,13 @@ Everything above works today, so a failure now means one of these, in order:
 1. **Expired session.** Cookies are a live login; a 401/403 on a command that used to work
    means re-auth, not a bug. Confirm with `x_extra.py user-info <handle>`.
 2. **A rotated operation.** If a GraphQL call still returns
-   `404 {"errors":[{"code":34}]}` after a successful `refresh_query_ids()`, X retired that
-   operation itself and the endpoint needs re-discovery from the live bundle
-   (`/i/api/graphql/<id>/<Operation>` pairs in `main.*.js`).
+   `404 {"errors":[{"code":34}]}`, the id rotated and the registry does not carry that
+   operation by name. Check what it knows:
+   `python scripts/x_qids.py --operation <Operation>` (add `--refresh` to re-crawl).
+   The pairs live inside Relay artifacts in the `x-web/x-web` chunks, not in any
+   `main.*.js`; `references/x-web-query-ids.md` has the anatomy. A retry that comes
+   back `422 GRAPHQL_VALIDATION_FAILED` is a different failure: the operation exists
+   under a new name with new variables, and no query id can fix that.
 3. **User-agent sensitivity.** v1.1 endpoints X still serves can 404 for twikit's UA and
    200 for a browser one, with identical cookies.
 

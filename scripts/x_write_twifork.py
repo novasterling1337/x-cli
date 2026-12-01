@@ -82,6 +82,38 @@ async def build_client():
     return client
 
 
+async def viewer_identity(client) -> dict:
+    """Who is logged in — via GraphQL, because the v1.1 path is retired.
+
+    `client.user()` walks `Client.user_id`, which asks
+    `/1.1/account/settings.json`; X answers that 404 code 34 to a perfectly live
+    session. The viewer query answers the same question, but the operation was
+    renamed Viewer -> viewerQuery and needs Relay's own feature switches.
+    """
+    import x_qids
+
+    view = x_qids.viewer_id()
+    if not view:
+        raise RuntimeError("viewerQuery missing from the registry "
+                           "(run scripts/x_qids.py --refresh)")
+    operation, query_id = view
+    variables = {"withCommunitiesMemberships": False}
+    if operation == "viewerQuery":
+        variables |= dict(x_qids.VIEWER_RELAYS)
+
+    from twikit.constants import FEATURES
+    data, _ = await client.gql.gql_get(
+        f"https://x.com/i/api/graphql/{query_id}/{operation}", variables, FEATURES)
+    viewer = ((data or {}).get("data") or {}).get("viewer") or {}
+    result = (viewer.get("user_results") or {}).get("result") or {}
+    user_id = result.get("rest_id") or result.get("id")
+    if not user_id:
+        raise RuntimeError("viewer query returned no user id")
+    core = result.get("core") or {}
+    screen_name = core.get("screen_name") or (result.get("legacy") or {}).get("screen_name")
+    return {"screen_name": screen_name, "id": user_id, "backend": "twifork"}
+
+
 def _code_from(message: str) -> int | None:
     """X's numeric refusal code, out of twikit's exception text.
 
@@ -101,8 +133,7 @@ async def cmd_write(args) -> int:
     client = await build_client()
 
     if args.command == "whoami":
-        me = await client.user()
-        print(json.dumps({"screen_name": me.screen_name, "id": me.id}))
+        print(json.dumps(await viewer_identity(client)))
         return 0
 
     if args.command == "delete":

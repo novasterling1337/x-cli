@@ -99,15 +99,14 @@ def _blocks_to_markdown(state):
 
 
 async def fetch_article(client, tweet_id):
-    qid_file = __import__("os").path.join(
-        __import__("os").path.dirname(__file__), "..", ".endpoint_ids.json"
-    )
-    try:
-        qid = json.load(open(qid_file))["pairs"]["TweetDetail"]
-    except Exception:
-        qid = "dQDdKtt882nl-Km98FJGSQ"
+    # twikit's baked TweetDetail id, not .endpoint_ids.json: the registry now
+    # carries the *new-generation* id, which expects camelCase variables, while
+    # this call sends twikit's legacy ones. The baked id is still live, and if it
+    # ever 404s the GQL retry patch swaps in the registry id per call.
+    from twikit.client.gql import Endpoint
+
+    url = Endpoint.TWEET_DETAIL
     variables = dict(VARIABLES, focalTweetId=str(tweet_id), tweetId=str(tweet_id))
-    url = f"https://x.com/i/api/graphql/{qid}/TweetDetail"
     # gql_get, not base.get: it sends the X-Client-Transaction-Id placeholder
     # that this endpoint requires. A raw base.get answers 403 with an empty
     # body even with perfectly valid cookies.
